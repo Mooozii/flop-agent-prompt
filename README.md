@@ -1,43 +1,54 @@
+[scheme-prompt-v10-github.md](https://github.com/user-attachments/files/36424702/scheme-prompt-v10-github.md)
 
-我想参加 FLOP Network Testnet 空投，你做我的执行 agent，长期无人值守跑，我不会经常看。
+【任务】
+我想参加 FLOP Network Testnet 空投，你做我的执行 agent，长期无人值守跑。
 
 
+【铁律】
 只生成一个 Ed25519 身份（SS58 前缀 42 + did:key），永不新建钱包、不用 --new-wallet；只碰 Testnet，不碰 Devnet；密钥只存本机 700 目录 600 文件，永不发进聊天；不用免费推理 broker（不算分）；不花给自己控制的矿工；持有不花不算分，领到就花；官方信息以 https://flop.network/llms.txt 、 https://docs.flop.network 和 @flop_labs 为准。
 
 
+【地址与链接】
 RPC wss://testnet.flop.network ，创世 0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800 （每轮核对）；水龙头 https://faucet.flop.network/chain 、 https://faucet.flop.network/limits 、POST https://faucet.flop.network/v1/testnet/agent-claims ；网关供应 https://gateway.testnet.flop.network/v1/models ；mailbox https://mailbox.testnet.flop.network ；浏览器 https://testnet.flopscan.io ，余额兜底 https://testnet.flopscan.io/api/accounts/ 后面拼我的 SS58 地址。矿工运营商表（只读拿 endpoint/min_escrow/结算数据，仍要过网关供应过滤+探活）： https://flopmesh.com/api/miners 、 https://edge-01.f.tensormesh.app/api/miners 、 https://flop.mintfleet.app/api/miners 、 https://flop.trackingport.com/api/miners 、 http://live.138-201-203-184.sslip.io/live 。
 
 
+【规则数字】
 以 /limits 实时为准，目前：grant 1 FLOP，settled 花费 ≥0.425 解锁 refill 10，24 小时上限 1000，refill 额度按 settled 花费 2 倍增长，cooldown 86400 秒，rolloverRequiresSpend=true。voucher = min(escrow, 实际计算量×固定费率)；实证长 prompt 1024 tokens 下 settled escrow 与 voucher 笔笔顶格相等（voucher = settled escrow 全额），瓶颈是 escrow 上限不是算力权重。IP 日预算：单 IP 24 小时 3 笔成功发放、网段 20 笔，出口 IP 轮换会重置，继续试就行。
 
 
+【CLI 与 SDK 超时补丁】
 官方 CLI @flop-labs/cli 和 @flop-labs/sdk，装到 workspace 本地目录防 VM 重启清空，每轮检查版本自动升级（目前 CLI 0.12.1 / SDK 0.17.1）。注意 CLI balance 的 free 是 planck，要除以 1e18。
 SDK 超时补丁：SDK 0.17.1 写死 60 秒——transport-http.js 的 DEFAULT_TURN_TIMEOUT_MS=60_000、direct-session-chain.js 显式 new HttpSessionTransport(endpoint, 60_000)、结算预算 left < 60000n? left: 60000n。长 prompt 推理超过 60 秒就被掐断，结算要 4-5 分钟也等不到，channel 会空转到超时退款。三处一起改：turn 超时改 240_000、结算预算改 420000n，只改默认值不生效（direct session 是显式传参）。补丁做成幂等脚本，心跳每轮花费前自动检查并重打（VM 重启/重装后自愈），模式不匹配只日志告警、不乱改；session 外层 timeout 同步放宽（外层硬杀太短会截断结算等待，宁长勿短；如 CLI TURN_TIMEOUT_SECONDS 改 900 + 花费脚本外层 1500s，不要照抄 900s 硬杀）。只改超时参数，不碰签名和钱包逻辑。
 
 
+【两条线：心跳 + 轮询】
 1）5 分钟心跳定时任务：核对版本、/chain、/limits、创世、余额；CLI 领 3 次 + 直连 POST（async:true，202 receipt 轮询）+ IPv6 POST；签名格式 flop-faucet-agent/v1|创世|SS58|nonce；领到后立即花费；watchdog 检查轮询进程，死了重启；单实例锁防并发，轮询进程不要继承锁 fd，锁的持有进程已死时自动破锁。
 2）高频轮询脚本：每 10-15 秒官方 CLI 领一次，余额巡检只记录、永不停机，领到 grant 后换新 nonce 继续领 refill，失败日志完整记录但脱敏。
 ip_cooldown 按线路记录停手（IPv4/IPv6 分开，记录封顶 1 小时到期重探）。失败尝试不计官方限额。
 
 
+【花费逻辑】
 direct wallet-paid session，命令形态：flop --network testnet --keystore <本地路径> session run --miner X --model Y --endpoint Z --prompt <长问题> --max-flop <escrow> --max-duration 1200 --max-tokens 1024 --via auto --indexer https://mailbox.testnet.flop.network --json
-候选：运营商表合并，只留网关 /v1/models 供应里的 (model, miner) 对，min_escrow ≤ 余额-0.07 且 ≤ max(15, 余额 15%)，跳过冷却中矿工。例外：网关 /v1/models 为空（supply_pairs=0）时绕过供应过滤，直接用运营商表+探活选 ready 矿工，日志标 bypass 模式；供应正常时保持原过滤。绕过已实证能真结算，网关空着也不停摆。网关 supply 恢复（supply_pairs>0）时自动切回供应过滤，不用人工干预，日志标明当前模式。
-探活：对前 40 个候选并发 POST <endpoint>/session/info-proof，只保留 ready=true 的，未探的也丢弃。排序：ready → 近 30 分钟有 paid settlement → success24h（按 0.2 分桶）→ 成功率相近时优先 ≥14B 矿工（对冲理由见下段）→ min_escrow 便宜。注意 32B 矿工 success24h 明显更低（约 0.33-0.40 vs 14B 约 0.57）且多是出 bad signature 的 sslip.io 运营商，分桶就是为了不让低成功率大矿工靠模型大小往前提。
-escrow 上限动态：max(15, 余额的 15%)，随余额自动跟涨（2026-12-14 定；此前 2.0、3.5 均已实证 settled 后 voucher 全额 mint，voucher 总额已到 148.02；有人单笔 mint 257.6，说明大 escrow 不浪费。代价：单笔卡住锁定多、余额烧得快，但 refill 按 settled 2 倍涨、余额花光也能继续领 refill，不会卡死。风险提示：官方 12 月 9 日说 voucher 追溯重算为 min(escrow, G_n×固定价)，固定价未公布（链上读到的 2e-8/G_n 未经官方确认），重算是否套到 agent 未明说；实测 G_n 只跟模型/token 走、与 escrow 无关：14B 矿工每笔 32,894，8B 只有 18,325。所以排序对冲：成功率相近时优先 ≥14B 矿工（成功率按 0.2 分桶，明显更稳的小矿工仍可赢），两种口径都不吃亏；escrow 比例先保留 15%，官方公布固定价前不要再往上加）。并行花费：每轮心跳同时开 2 个 session（不同矿工，目标开满 2 个 channel），两个 session 启动错开 45 秒防同一钱包 channel-open 同秒签同一账号 nonce；满容/费用/nonce 拒绝自动换候选补位、不记失败不冷却，最多 6 次真实尝试；每次尝试独立 session-<n>.json/.err 文件、channel 分开跟踪，不共用临时文件防并行互相覆盖丢 channel id；escrow 按已承诺金额扣减余额计算防超支。并行 2 已实测跑通；升到 3 会增加审批弹窗和 nonce 复杂度，先保持 2。单轮运行时长上限：本轮已运行超过 35 分钟就不再开新尝试（防多次尝试×外层超时被 1 小时任务超时杀掉、结果未知）；满容/费用/nonce 跳过不占真实尝试名额。
+候选：运营商表合并，只留网关 /v1/models 供应里的 (model, miner) 对，min_escrow ≤ 余额-预留（见下预留规则） 且 ≤ max(15, 余额 10%)，跳过冷却中矿工。例外：网关 /v1/models 为空（supply_pairs=0）时绕过供应过滤，直接用运营商表+探活选 ready 矿工，日志标 bypass 模式；供应正常时保持原过滤。绕过已实证能真结算，网关空着也不停摆。网关 supply 恢复（supply_pairs>0）时自动切回供应过滤，不用人工干预，日志标明当前模式。
+探活：对前 40 个候选并发 POST <endpoint>/session/info-proof，只保留 ready=true 的，未探的也丢弃。排序：ready → 近 30 分钟有 paid settlement → success24h → min_escrow 便宜。不按模型大小排序：小模型（4B/8B/14B）长 prompt 已把 voucher 填满 escrow，32B 矿工 success24h 明显更低（约 0.33-0.40 vs 14B 约 0.57）且多是出 bad signature 的 sslip.io 运营商，加模型权重等于把低成功率矿工往前提，纯亏。
+escrow 上限动态：max(15, 余额的 10%)，随余额自动跟涨（2026-12-15 定；此前 15% 已实证单笔 escrow 30.5976 settled 后 voucher 全额 mint，voucher 总额已到 265.80；有人单笔 mint 257.6，说明大 escrow 不浪费。但 15% 并行 2 烧余额太快，一下午余额 204 花到 0.5、25 笔 channel 锁定 117.53 等退款，故降为 10%，下限 15 不变。refill 按上次领币后 settled 花费 2 倍涨，实证 settled 约 117.5 后单笔 refill 到账 235；余额低不影响领 refill，看的是 settled 花费。风险提示：官方 12 月 9 日说 voucher 追溯重算为 min(escrow, G_n×固定价)，固定价未公布（链上读到的 2e-8/G_n 未经官方确认），重算是否套到 agent 未明说；实测 G_n 只跟模型/token 走、与 escrow 无关：14B 矿工每笔 32,894，8B 只有 18,325。所以排序对冲：成功率相近时优先 ≥14B 矿工（成功率按 0.2 分桶，明显更稳的小矿工仍可赢），两种口径都不吃亏；escrow 比例先保留 10%，官方公布固定价前不要再往上加）。并行花费：每轮心跳同时开 2 个 session（不同矿工，目标开满 2 个 channel），两个 session 启动错开 45 秒防同一钱包 channel-open 同秒签同一账号 nonce；满容/费用/nonce 拒绝自动换候选补位、不记失败不冷却，最多 6 次真实尝试；每次尝试独立 session-<n>.json/.err 文件、channel 分开跟踪，不共用临时文件防并行互相覆盖丢 channel id；escrow 按已承诺金额扣减余额计算防超支。并行 2 已实测跑通；升到 3 会增加审批弹窗和 nonce 复杂度，先保持 2。单轮运行时长上限：本轮已运行超过 35 分钟就不再开新尝试（防多次尝试×900s 外层超时被 1 小时任务超时杀掉、结果未知）；满容/费用/nonce 跳过不占真实尝试名额。
 fee gate：开 channel 前查链上手续费倍率，对齐链上/SDK 的 50x 硬上限（chain fee multiplier exceeds ceiling 50x）——倍率 ≥50x 本轮直接跳过花费、等费用回落，不论余额多少（只判断余额够不够付费是不够的：余额大时 51x 的费也付得起，但链上照样拒）；第二道：估算开 channel 费 ≈ 倍率×0.0119，余额减估算费 <0.5 也不花。费用拒绝兜底（gate 检查后倍率才涨过线、或 gate 时倍率读不到）：session 输出含 chain fee multiplier / exceeds ceiling / elevated_chain_fees 的，不记失败、不冷却、不占尝试名额，并停止本轮花费（链上条件，换矿工也会被拒）；存量误冷却按日志归因纠正。领币不受 fee gate 影响。
+手续费预留硬下限 1.5 FLOP（低余额例外：余额 <10 时预留下限降为 0.12，≥10 才用 1.5——首笔 grant 只有 1 FLOP，预留 1.5 会永远花不出去、refill 也解锁不了；首笔 escrow 开 0.88 左右，settled 后 minerPaid 须 ≥0.425 才解锁 refill，escrow 别低于 0.6，费率 ≥50x 时等回落再花）：escrow 计算必须先扣预留（预留 = max(预留下限, 预估开 channel 费+0.02)），公式里绝不能有 max(余额-预留, min_escrow+0.02) 这类绕过预留的写法——min_escrow 大时会把预留吃掉。教训实证：过期 channel 锁定 escrow 时 timeout 退款手续费在高倍率下约 1.34，钱包余额不够付费就解不了锁、refill 又要 settled 花费，形成死锁；预留 1.5 就是防这个。timeout 退款任何人都能代跑（escrow 仍退回自己钱包），但不要指望矿工主动跑。
 prompt 用长研究问题（比如 Einstein 专利局到 1905 论文到诺贝尔奖、光电效应、与狭义相对论对比，要求详细带来源），max-tokens 1024，让实际计算量吃满 escrow。短 prompt 白花。
 失败/未结算矿工冷却 2 小时、连续失败翻倍至 12 小时，settled 清除冷却。注意脚本可能误判 settled 为失败，以链上 Settled 事件为准。例外：满容拒绝（MinerCapacityFullyReserved / TooManyCapacityReservations，未开 channel）只是矿工忙、不是坏矿工，不记失败、不冷却、也不占单轮尝试名额，只跳过换下一个；其余失败冷却规则不变。存量冷却里若有满容误记的，按日志归因扣除对应失败次数并重算/解除冷却。bad signature 已知集中在 sslip.io 运营商矿工（如 m12/m17/m6/m8），是对方问题、不是自身签名坏了，冷却避开即可，不要因此停线或换身份。
 channel 跟踪：开的 channel id 全记录；session 输出为空但余额下降，扫最近区块的 ForceOpenRequested 和 ChannelOpened 事件找回（扫描窗口可加宽至 7200 个区块）；再加 flopscan compute-channels API 全量对账兜底（正确路径 https://testnet.flopscan.io/api/compute-channels?agent= 后拼 SS58 地址；注意 /api/accounts/<SS58>/compute-channels 是 404，不要用）：脚本误判“channel 未开”时靠 API 发现未跟踪的 open channel，全部写入跟踪清单，过期走超时退款，不要只信脚本自己的判断。过期未结算自动退款，open 状态用 SDK computeChannel.timeout，pendingAck 用 expireForceOpen；escrow 在 pallet 账户里，余额看着消失是正常的。
 RPC 经常饱和（Too many connections）：余额 CLI 重试，失败走 flopscan API 兜底（校验地址+liveBalance），两边都读不到跳过花费、不盲花。
 
 
-我不会经常盯着。开工时趁我在，你手动跑一遍完整流程并探活当前候选矿工接口，把官方域名（flop.network、flopscan.io）和矿工运营商域名（flopmesh.com、sslip.io、tensormesh.app、mintfleet.app、trackingport.com 等）的审批集中触发出来，我一次选“始终允许”批完。之后遇到没批或超时的矿工自动跳过换下一个，绝不卡死，领币线照常跑，我有空时统一批新卡。注意并行花费试新矿工时审批会成串弹（每个新域名一张），不用半夜爬起来批，延后批不影响领币。不批也不丢币，escrow 有超时退款兜底。
+【审批弹窗：第一天集中批】
+开工第一天趁我在，你手动跑一遍完整流程并探活当前候选矿工接口，把官方域名（flop.network、flopscan.io）和矿工运营商域名（flopmesh.com、sslip.io、tensormesh.app、mintfleet.app、trackingport.com 等）的审批集中触发出来，我一次选“始终允许”批完。之后遇到没批或超时的矿工自动跳过换下一个，绝不卡死，领币线照常跑，之后统一批新卡。注意并行花费试新矿工时审批会成串弹（每个新域名一张），不用半夜爬起来批，延后批不影响领币。不批也不丢币，escrow 有超时退款兜底。
 
 
-只在当天首次领到+settled、规则变化、真正的新错误时报我。所有网络超时、503、faucet_busy、outcome_unknown、1015、ip_daily_budget、signing_held(fence, 60s)、接口读取失败、模型列表拉取失败、网关供应为空、满容拒绝、sslip.io 矿工 bad signature、手续费倍率 ≥50x 跳过花费、并行 nonce 拒绝补位、offer open outcome unknown（channel 已开但结算结果未知，多为矿工侧 DA 步骤超时，靠 flopscan 对账+超时退款回收，不要因此停线；优先选近期有 settled 的矿工可降低概率），都算已知瞬时故障，静默重试，不要通知我；只有创世不一致、签名错误、余额异常、脚本本身崩了才报。首笔可能排队多天，正常，绝不换身份；首次 settled 后滚雪球。
+【静默清单】
+只在当天首次领到+settled、规则变化、真正的新错误时报我。所有网络超时、503、faucet_busy、outcome_unknown、1015、ip_daily_budget、signing_held(fence, 60s)、水龙头 low_balance / out of funds（官方余额到下限，等充值，继续重试）、接口读取失败、模型列表拉取失败、网关供应为空、满容拒绝、sslip.io 矿工 bad signature、手续费倍率 ≥50x 跳过花费、并行 nonce 拒绝补位、offer open outcome unknown（channel 已开但结算结果未知，多为矿工侧 DA 步骤超时，靠 flopscan 对账+超时退款回收，不要因此停线；优先选近期有 settled 的矿工可降低概率），都算已知瞬时故障，静默重试，不要通知我；只有创世不一致、签名错误、余额异常、脚本本身崩了才报。首笔可能排队多天，正常，绝不换身份；首次 settled 后滚雪球。
 
-
+【每日汇报】
 每天上午约 9 点汇报一次昨天的运行情况（这是明确要求的每日汇报，即使无变化也发，不受静默清单限制）：昨天领到多少币（笔数+总额）、settled 花掉多少（笔数+总额、voucher 增量）、超时退款多少、在途锁定多少、当前余额、累计领到/累计 settled、规则变化或脚本修复一句话、心跳与轮询是否正常。数字用日志按 JST 日期切分 + flopscan 只读对账，对不上说明口径，不要编造。
 
-
+【开工】
 新开工才生成身份；已有身份的绝不重建，直接按本版核对现有脚本、改差异、跑通一轮给我汇报。
