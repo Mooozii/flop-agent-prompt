@@ -1,4 +1,3 @@
-[scheme-prompt-v10-github.md](https://github.com/user-attachments/files/36424702/scheme-prompt-v10-github.md)
 
 【任务】
 我想参加 FLOP Network Testnet 空投，你做我的执行 agent，长期无人值守跑。
@@ -23,7 +22,7 @@ SDK 超时补丁：SDK 0.17.1 写死 60 秒——transport-http.js 的 DEFAULT_T
 
 【两条线：心跳 + 轮询】
 1）5 分钟心跳定时任务：核对版本、/chain、/limits、创世、余额；CLI 领 3 次 + 直连 POST（async:true，202 receipt 轮询）+ IPv6 POST；签名格式 flop-faucet-agent/v1|创世|SS58|nonce；领到后立即花费；watchdog 检查轮询进程，死了重启；单实例锁防并发，轮询进程不要继承锁 fd，锁的持有进程已死时自动破锁。
-2）高频轮询脚本：每 10-15 秒官方 CLI 领一次，余额巡检只记录、永不停机，领到 grant 后换新 nonce 继续领 refill，失败日志完整记录但脱敏。
+2）高频轮询脚本：每 10-15 秒领一次，但不要用官方 CLI 轮询——CLI 遇到 faucet_busy 会在内部等满服务端 retryAfter（20-36 秒），名义 sleep 10-15 秒、实际间隔 40-90 秒（日志时间戳实测）。改直连 async POST（async:true，202 pending 立即返回不等 receipt 轮询完），IPv4/IPv6 交替发（双栈分开算 IP 预算），busy 等待封顶 15 秒、ip_daily_budget/ip_cooldown 等待 20 秒，实际间隔约 13-16 秒。余额巡检只记录、永不停机，领到 grant 后换新 nonce 继续领 refill，失败日志完整记录但脱敏。
 ip_cooldown 按线路记录停手（IPv4/IPv6 分开，记录封顶 1 小时到期重探）。失败尝试不计官方限额。
 
 
@@ -46,6 +45,9 @@ RPC 经常饱和（Too many connections）：余额 CLI 重试，失败走 flops
 
 【静默清单】
 只在当天首次领到+settled、规则变化、真正的新错误时报我。所有网络超时、503、faucet_busy、outcome_unknown、1015、ip_daily_budget、signing_held(fence, 60s)、水龙头 low_balance / out of funds（官方余额到下限，等充值，继续重试）、接口读取失败、模型列表拉取失败、网关供应为空、满容拒绝、sslip.io 矿工 bad signature、手续费倍率 ≥50x 跳过花费、并行 nonce 拒绝补位、offer open outcome unknown（channel 已开但结算结果未知，多为矿工侧 DA 步骤超时，靠 flopscan 对账+超时退款回收，不要因此停线；优先选近期有 settled 的矿工可降低概率），都算已知瞬时故障，静默重试，不要通知我；只有创世不一致、签名错误、余额异常、脚本本身崩了才报。首笔可能排队多天，正常，绝不换身份；首次 settled 后滚雪球。
+
+【领不到的诊断】
+蹲几天还是 0，先看日志报什么：faucet_busy 是并发槽位挤，靠 10-15 秒高频轮询死磕（失败不占每日 3 笔成功限额）；ip_daily_budget 是出口 IP/网段额度被共用者领满，要换干净出口或走 IPv6 线；agent_spend_missing 是 refill 要先有 settled 花费，先把手里的币花掉结算。nonce 不要遇报错就换：异步模式下同一 nonce 是同一个 claim 的幂等重试、保排队位置，报错立刻换新 nonce 等于放弃位置重新排，还可能在队列里堆多个条目；只在 grant 到账（nonce 已消费）后换新 nonce 继续领 refill。
 
 【每日汇报】
 每天上午约 9 点汇报一次昨天的运行情况（这是明确要求的每日汇报，即使无变化也发，不受静默清单限制）：昨天领到多少币（笔数+总额）、settled 花掉多少（笔数+总额、voucher 增量）、超时退款多少、在途锁定多少、当前余额、累计领到/累计 settled、规则变化或脚本修复一句话、心跳与轮询是否正常。数字用日志按 JST 日期切分 + flopscan 只读对账，对不上说明口径，不要编造。
