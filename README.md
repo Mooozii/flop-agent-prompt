@@ -11,7 +11,7 @@ RPC wss://testnet.flop.network ，创世 0x918abd58fb16306b30ef3886514cfaebffecb
 
 
 
-以 /limits 实时为准，目前：grant 5 FLOP，settled 花费 ≥0.425 解锁 refill 10，24 小时上限 100（撞 agent_daily_cap 就是当天额度用完，等 24 小时窗口过去再领，心跳轮询别停），refill 额度按 settled 花费 2 倍增长（余额低不影响领 refill，看 settled 花费），cooldown 86400 秒，rolloverRequiresSpend=true。voucher 目前按 settled escrow 全额 mint；官方说可能追溯重算为 min(escrow, G_n×固定价)，固定价未公布，公布前 escrow 比例不往上加。G_n 只跟模型/token 走：14B 矿工每笔约 32,894，8B 约 18,325。IP 日预算：单 IP 24 小时 3 笔成功发放、网段 20 笔，出口 IP 轮换会重置，继续试就行。失败尝试不计官方限额。
+以 /limits 实时为准，目前：grant 5 FLOP，settled 花费 ≥0.425 解锁 refill 10，24 小时上限 100（撞 agent_daily_cap 就是当天额度用完，等 24 小时窗口过去再领，心跳轮询别停），refill 额度按 settled 花费 2 倍增长（余额低不影响领 refill，看 settled 花费），cooldown 86400 秒，rolloverRequiresSpend=true。voucher 已切换为 G_n 计价：mint = min(escrow, G_n×固定价)，链上实测固定价 2e-8（官方未公布数字，2e-8 是从链上 mint 反推的）；官方已确认这是有意的新系统，voucher 交易开放前早期 voucher 会按同一公式追溯对齐，所以大 escrow 不再多赚、以前的大额 mint 也会被重算。G_n 只跟模型/token 走：14B 矿工每笔约 32,894（mint 约 0.000658），8B 约 18,325。开 session 没有官方统一最小 escrow，门槛是每个矿工 offer 里自定的 min_escrow（目前候选多在 0.41-0.94）。IP 日预算：单 IP 24 小时 3 笔成功发放、网段 20 笔，出口 IP 轮换会重置，继续试就行。失败尝试不计官方限额。
 
 
 
@@ -29,16 +29,16 @@ nonce 不要遇报错就换：同一 nonce 是同一 claim 的幂等重试、保
 
 
 
-direct wallet-paid session，命令形态：flop --network testnet --keystore 本地keystore路径 session run --miner X --model Y --endpoint Z --prompt 长问题文本 --max-flop 实际escrow值（数字） --max-duration 1200 --max-tokens 1024 --via auto --indexer https://mailbox.testnet.flop.network --json
-候选：运营商表合并，只留网关 /v1/models 供应里的 (model, miner) 对，min_escrow ≤ 余额-预留 且 ≤ min(max(15, 余额 10%), 50)，跳过冷却中矿工。网关供应为空（supply_pairs=0）时绕过供应过滤，用运营商表+探活选 ready 矿工，日志标 bypass；供应恢复自动切回，日志标明模式。
-探活：前 40 个候选并发 POST endpoint地址/session/info-proof，只保留 ready=true，未探的丢弃。排序：ready → 近 30 分钟有 paid settlement → success24h 按 0.2 分桶、桶内优先 ≥14B（对冲重算；不要纯按模型大小排，32B 成功率明显更低且多 bad signature）→ success24h 精确值 → settled1h → 负载 → min_escrow 便宜。
-escrow 上限 min(max(15, 余额 10%), 50)：单笔封顶 50（G_n 不随 escrow 涨，超了锁仓和重算敞口与产出不成比例）。
-并行 4 个 session（不同矿工，目标开满 4 个 channel）；余额 <10 时不要并行、单笔开——并行是给余额几十上百时用的，低余额并行撞满容会连着烧手续费，首笔 grant 5 烧几次就够不到 0.425 解锁线，启动错开 45 秒防同一钱包 channel-open 同秒签同一 nonce；满容/费用/nonce 拒绝换候选补位、不记失败不冷却、不占尝试名额，最多 10 次真实尝试；余额 ≥50 时一轮总承诺 escrow ≤余额 50%（余额 <50 不加此护栏，免得卡死小余额首笔）；每次尝试独立 session-编号.json/.err 文件、channel 分开跟踪，escrow 按已承诺金额扣减防超支；本轮运行超 35 分钟不再开新尝试。
-fee gate 分档：开 channel 前查手续费倍率，估算开 channel 费 ≈ 倍率×0.0119（100x 约 1.19）。runtime 1.14.57 起手续费降 95% 以上，倍率实测约 5-7x、开 channel 费约 0.06-0.08；分档留作拥堵期再涨时的保险。余额 ≥20 倍率 ≤100x 就开；余额 10-20 上限 70x；余额 <10 付得起就开——预估手续费付完还剩 ≥0.52 escrow 就开、escrow 自动缩（首笔 grant 5 时 100x 手续费约 1.19、还剩约 3.8 escrow，付得起就直接开；escrow 低于 0.52 则 minerPaid 够不到 0.425 解锁线）。不要给低余额定 7x/30x 固定低门槛，拥堵期倍率最低约 33x，定低等于永远花不出去。费用拒绝兜底：session 输出含 chain fee multiplier / exceeds ceiling / elevated_chain_fees 的不记失败、不冷却、不占名额，停止本轮花费。领币不受 fee gate 影响。
+direct wallet-paid session，命令形态：flop --network testnet --keystore 本地keystore路径 session run --miner X --model Y --endpoint Z --prompt 长问题文本 --max-flop 实际escrow值（数字） --max-duration 1200 --max-tokens 1024 --via offer --indexer https://mailbox.testnet.flop.network --json
+候选：运营商表合并，只留网关 /v1/models 供应里的 (model, miner) 对，min_escrow ≤ 余额-预留 且 ≤ 2.0，跳过冷却中矿工。网关供应为空（supply_pairs=0）时绕过供应过滤，用运营商表+探活选 ready 矿工，日志标 bypass；供应恢复自动切回，日志标明模式。
+探活：前 40 个候选并发 POST endpoint地址/session/info-proof，只保留 ready=true，未探的丢弃。排序：ready → 近 30 分钟有 paid settlement → 期望 G_n = 模型大小（B）× success24h 从高到低（模型大小未知按 8B 算；这样 14B 高成功率会排在 32B 低成功率前面，不要纯按模型大小排，32B 成功率明显更低且多 bad signature）→ success24h 精确值 → settled1h → 负载 → min_escrow 便宜。
+escrow 固定 2.0（余额不足时 escrow = 余额-预留）：mint 只看 G_n、每笔一样，escrow 越大同样 100 额度买到的 session 越少（escrow 5 只能开 20 笔、2 能开 50 笔、0.5 能开 200 笔，但 0.5 对矿工容量和手续费分摊压力大）；2.0 是吞吐和效率的折中，不要因为余额多就加大 escrow，也不要把 escrow 拆到 0.5 以下（minerPaid 够不到 0.425 解锁线等于白花）。用 --via offer 不要用 --via auto：auto 会 force 兜底开 channel（没签名 offer、没预留容量），实测 capGflopsPerSec=0 的 channel 8/8 超时、cap≥1000 的 33/34 settled；--via offer 没有匹配的签名 offer 时直接报错、不提交、不锁 escrow、不烧手续费，这类 no live signed offer 不记失败、不冷却、不占尝试名额，换下一个候选补位。
+并行 4 个 session（不同矿工，目标开满 4 个 channel）；余额 <10 时不要并行、单笔开——并行是给余额几十上百时用的，低余额并行撞满容会连着烧手续费，首笔 grant 5 烧几次就够不到 0.425 解锁线，启动错开 45 秒防同一钱包 channel-open 同秒签同一 nonce；满容/费用/nonce/no-offer 拒绝换候选补位、不记失败、不占尝试名额（满容单独冷却 1 小时，见下），最多 10 次真实尝试；余额 ≥50 时一轮总承诺 escrow ≤余额 50%（余额 <50 不加此护栏，免得卡死小余额首笔）；每次尝试独立 session-编号.json/.err 文件、channel 分开跟踪，escrow 按已承诺金额扣减防超支；本轮运行超 35 分钟不再开新尝试。
+fee gate 分档：开 channel 前查手续费倍率，估算开 channel 费 ≈ 倍率×0.0119（100x 约 1.19）。runtime 1.14.57 起手续费降 95% 以上，倍率一度跌到约 1.4x、之后拥堵回来又涨到 28x 以上；分档留作拥堵期再涨时的保险。余额 ≥20 倍率 ≤100x 就开；余额 10-20 上限 70x；余额 <10 付得起就开——预估手续费付完还剩 ≥0.52 escrow 就开、escrow 自动缩（首笔 grant 5、escrow 2.0 时手续费付得起就直接开；escrow 低于 0.52 则 minerPaid 够不到 0.425 解锁线）。不要给低余额定 7x/30x 固定低门槛，拥堵期倍率最低约 33x，定低等于永远花不出去。费用拒绝兜底：session 输出含 chain fee multiplier / exceeds ceiling / elevated_chain_fees 的不记失败、不冷却、不占名额，停止本轮花费。领币不受 fee gate 影响。
 不要设低余额停花护栏：24 小时上限只有 100，余额剩多少花多少（扣预留），停花等 refill 只会把当天额度闲置；最坏一笔超时 escrow 锁着、refill 到账后 recover，只是延迟不丢钱。
 手续费预留：预留 = max(预留下限, 预估开 channel 费+0.02)，escrow 必须先扣预留，公式里绝不能有 max(余额-预留, min_escrow+0.02) 这类绕过预留的写法。预留下限 1.5（防过期 channel 锁定 escrow 时没钱付 timeout 退款费、形成死锁；高倍率下退款费约 1.34）；余额 <10 时下限降为 0.12（小余额时预留 1.5 会吃掉大半 escrow、卡死首笔解锁）。timeout 退款任何人可代跑、escrow 退回自己钱包，但不要指望矿工主动跑。
-prompt 用长研究问题（比如 Einstein 专利局到 1905 论文到诺贝尔奖、光电效应、与狭义相对论对比，要求详细带来源），max-tokens 1024，让计算量吃满 escrow。短 prompt 白花。
-矿工冷却：失败/未结算冷却 2 小时、连续失败翻倍至 12 小时，settled 清除。session 结果 JSON 的结算字段是 settle_tx，判定 settled 必须认它，否则好矿工被误记失败；存量误冷却按日志归因解除。满容拒绝（MinerCapacityFullyReserved / TooManyCapacityReservations，未开 channel）不记失败次数、不占名额，只换下一个，不重试同一矿工、不 force-open；但满容矿工要单独冷却 1 小时（不计失败次数，settled 后照常清冷却）——不冷却的话排序总把它们排前面，同一矿工一天能撞好几次，每次都烧一笔开 channel 手续费。满容拒绝正常不烧钱；如果每次尝试余额都在掉（比如一笔烧 0.17），说明脚本在反复重试或一轮开了多个 channel，立即停手对账：查 flopscan compute-channels 看 escrow 是锁着还是真烧了，锁着的等超时退款，改好再花。低余额 escrow 不要拆分，拆小了 minerPaid 够不到 0.425 解锁线等于白花。bad signature 集中在 sslip.io 运营商矿工（如 m12/m17/m6/m8），是对方问题，冷却避开，不要停线或换身份。
+prompt 用长研究问题（比如 Einstein 专利局到 1905 论文到诺贝尔奖、光电效应、与狭义相对论对比，要求详细带来源），max-tokens 1024，让 G_n 吃满（mint 只看 G_n，短 prompt 等于白花 escrow）。
+矿工冷却：失败/未结算冷却 2 小时、连续失败翻倍至 12 小时，settled 清除。session 结果 JSON 的结算字段是 settle_tx，判定 settled 必须认它，否则好矿工被误记失败；存量误冷却按日志归因解除。满容拒绝（MinerCapacityFullyReserved / TooManyCapacityReservations，未开 channel）不记失败次数、不占名额，只换下一个，不重试同一矿工、不 force-open；但满容矿工要单独冷却 1 小时（不计失败次数，settled 后照常清冷却）——不冷却的话排序总把它们排前面，同一矿工一天能撞好几次，每次都烧一笔开 channel 手续费。满容拒绝会烧开 channel 手续费（已实测余额逐笔掉），所以满容冷却 1 小时必须做、尝试名额退还；余额 <10 时一轮里烧过一次满容费就停本轮花费、先对账，别连着撞。bad signature 集中在 sslip.io 运营商矿工（如 m12/m17/m6/m8），是对方问题，冷却避开，不要停线或换身份。
 channel 跟踪：开的 channel id 全记录；session 输出为空但余额下降，扫最近区块 ForceOpenRequested 和 ChannelOpened 事件找回（窗口可加宽至 7200 区块）；加 flopscan compute-channels API 全量对账（正确路径 https://testnet.flopscan.io/api/compute-channels?agent= 后拼 SS58 地址；/api/accounts/SS58地址/compute-channels 是 404，不要用），未跟踪的 open channel 全部写入跟踪清单。过期未结算自动退款：open 用 SDK computeChannel.timeout，pendingAck 用 expireForceOpen；escrow 在 pallet 账户里，余额看着消失正常。
 RPC 经常饱和：余额 CLI 重试，失败走 flopscan API 兜底（校验地址+liveBalance），两边都读不到跳过花费、不盲花。
 
@@ -48,7 +48,7 @@ RPC 经常饱和：余额 CLI 重试，失败走 flopscan API 兜底（校验地
 
 
 
-只在当天首次领到+settled、规则变化、真正的新错误时报我。网络超时、503、faucet_busy、outcome_unknown、1015、ip_daily_budget、signing_held(fence, 60s)、水龙头 low_balance / out of funds（等官方充值，继续重试）、接口读取失败、模型列表拉取失败、网关供应为空、满容拒绝、sslip.io 矿工 bad signature、fee 分档跳过花费、并行 nonce 拒绝补位、offer open outcome unknown（channel 已开结算未知，靠 flopscan 对账+超时退款回收，不要停线），都算已知瞬时故障，静默重试，不要通知我；只有创世不一致、签名错误、余额异常、脚本本身崩了才报。首笔可能排队多天，正常，绝不换身份；首次 settled 后滚雪球。
+只在当天首次领到+settled、规则变化、真正的新错误时报我。网络超时、503、faucet_busy、outcome_unknown、1015、ip_daily_budget、signing_held(fence, 60s)、水龙头 low_balance / out of funds（等官方充值，继续重试）、接口读取失败、模型列表拉取失败、网关供应为空、满容拒绝、no live signed offer、sslip.io 矿工 bad signature、fee 分档跳过花费、并行 nonce 拒绝补位、offer open outcome unknown（channel 已开结算未知，靠 flopscan 对账+超时退款回收，不要停线），都算已知瞬时故障，静默重试，不要通知我；只有创世不一致、签名错误、余额异常、脚本本身崩了才报。首笔可能排队多天，正常，绝不换身份；首次 settled 后滚雪球。
 
 
 
