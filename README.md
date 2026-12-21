@@ -24,7 +24,7 @@ RPC wss://testnet.flop.network ，创世 0x918abd58fb16306b30ef3886514cfaebffecb
 
 【两条线：心跳 + 轮询】
 1）5 分钟心跳定时任务：核对版本、/chain、/limits、创世、余额；CLI 领 3 次 + 直连 POST（async:true，202 receipt 轮询）+ IPv6 POST；签名格式 flop-faucet-agent/v1|创世|SS58|nonce；领到立即花费；watchdog 检查轮询进程，死了重启；单实例锁防并发，轮询进程不要继承锁 fd，锁的持有进程已死时自动破锁。
-2）高频轮询脚本：faucet_busy 是槽位挤满、请求没进水龙头，失败不占 3 笔限额，排队靠重试，只发一次领不到。不要用 CLI 轮询（内部等满 retryAfter 20-36 秒，实际间隔 40-90 秒）。直连 async POST（202 pending 立即返回），IPv4/IPv6 交替：共享出口别人领走 3 笔后我们会被 ip_cooldown 锁一天，双栈躲共享冷却，钱包上限不变。busy 等待封顶 15 秒、ip_daily_budget/ip_cooldown 等待 20 秒，总间隔约 13-16 秒（单 IP 实际 26-32 秒一次）；频率以日志时间戳实测为准。余额巡检只记录、永不停机，领到 grant 换新 nonce 继续领 refill，失败日志完整记录但脱敏。
+2）高频轮询脚本：faucet_busy 是槽位挤满、请求没进水龙头，失败不占 3 笔限额，排队靠重试，只发一次领不到。不要用 CLI 轮询（内部等满 retryAfter 20-36 秒，实际间隔 40-90 秒）。直连 async POST（202 pending 立即返回），IPv4/IPv6 交替：共享出口别人领走 3 笔后我们会被 ip_cooldown 锁一天。busy 等待封顶 15 秒、ip_daily_budget/ip_cooldown 等待 20 秒，总间隔约 13-16 秒（单 IP 实际 26-32 秒一次）；频率以日志时间戳实测为准。余额巡检只记录、永不停机，领到 grant 换新 nonce 继续领 refill，失败日志完整记录但脱敏。
 ip_cooldown 按线路记录停手（IPv4/IPv6 分开，封顶 1 小时到期重探）。失败尝试不计官方限额。
 
 
