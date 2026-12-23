@@ -23,7 +23,7 @@ RPC wss://testnet.flop.network ，创世 0x918abd58fb16306b30ef3886514cfaebffecb
 
 
 【两条线：心跳 + 轮询】
-1）5 分钟心跳定时任务：核对版本、/chain、/limits、创世、余额；CLI 领 3 次 + 直连 POST（async:true，202 receipt 轮询）+ IPv6 POST；签名格式 flop-faucet-agent/v1|创世|SS58|nonce；领到立即花费；watchdog 检查轮询进程，死了重启；单实例锁防并发，轮询进程不要继承锁 fd，锁的持有进程已死时自动破锁。
+1）5 分钟心跳定时任务：核对版本、/chain、/limits、创世、余额；CLI 领 3 次 + 直连 POST（async:true，202 receipt 轮询）+ IPv6 POST；签名格式 flop-faucet-agent/v1|创世|SS58|nonce；领到立即花费；watchdog 检查轮询进程，死了重启——存活判断不能只看 pid 还在（kill -0）：实测轮询停掉后旧 pid 被别的进程复用，watchdog 误判还在跑、自动重启没拉起来，空转约 6 分钟。判断时核对该 pid 的命令行确实是轮询脚本，对不上就当没在跑、照常重启；轮询脚本自己的防重复启动也用同一判断。单实例锁防并发，轮询进程不要继承锁 fd，锁的持有进程已死时自动破锁。
 2）高频轮询脚本：faucet_busy 是槽位挤满、请求没进水龙头，失败不占 3 笔限额，排队靠重试，只发一次领不到。不要用 CLI 轮询（内部等满 retryAfter 20-36 秒，实际间隔 40-90 秒）。直连 async POST（202 pending 立即返回），IPv4/IPv6 交替：共享出口别人领走 3 笔后我们会被 ip_cooldown 锁一天，busy 等待封顶 15 秒、ip_daily_budget/ip_cooldown 等待 20 秒，总间隔约 13-16 秒（单 IP 实际 26-32 秒一次）；频率以日志时间戳实测为准。余额巡检只记录、永不停机，领到 grant 换新 nonce 继续领 refill，失败日志完整记录但脱敏。
 ip_cooldown 按线路记录停手（IPv4/IPv6 分开，封顶 1 小时到期重探）。失败尝试不计官方限额。
 
@@ -39,7 +39,7 @@ fee gate 全档统一 70x：开费 ≈ 倍率×0.0119（100x 约 1.19），>70x 
 预留 1.5 定死、不分余额（没有 <10 降档）：每次尝试前估 escrow+开费（已承诺 escrow、本轮已烧 fee 一并扣），预计扣完余额 <1.5 不开、停本轮尝试；满容/失败烧费后重试同样复查，fee 永不烧穿预留；倍率读不到估不了费就不开。退款/结算 fee 可动预留（它就是自救钱：高倍率退款费约 1.34，烧穿会死锁到退款费都付不起、refill 解不了）。
 prompt 用长研究问题（比如 Einstein 专利局到 1905 论文到诺贝尔奖、光电效应、与狭义相对论对比，要求详细带来源），max-tokens 1024，短 prompt 白花。
 失败/未结算矿工冷却 2 小时、连续失败翻倍至 12 小时，settled 清除。结算字段认 settle_tx（不是 settled/minerPaid），认错会把好矿工误冷却 12 小时，满容拒绝（MinerCapacityFullyReserved / TooManyCapacityReservations）不记失败次数不占尝试名额，换下一个、不重试同一矿工、不 force-open；满容矿工单独冷却 1 小时（不计失败次数）——满容会烧开费，余额 <10 时一轮烧过一次满容费就停本轮、先对账。bad signature 集中在 sslip.io 矿工（如 m12/m17/m6/m8），对方问题，冷却避开，不要停线换身份。
-channel 跟踪：id 全记录；输出为空但余额下降，扫区块 ForceOpenRequested/ChannelOpened 找回（窗口至 7200）；flopscan 对账（https://testnet.flopscan.io/api/compute-channels?agent= 拼 SS58，/api/accounts/…/compute-channels 是 404），未跟踪 open 全入清单过期退款。open 用 computeChannel.timeout、pendingAck 用 expireForceOpen。
+channel 跟踪：id 全记录；输出为空但余额下降，扫区块 ForceOpenRequested/ChannelOpened 找回（窗口至 7200）；flopscan 对账（https://testnet.flopscan.io/api/compute-channels?agent= 拼 SS58，/api/accounts/…/compute-channels 是 404），未跟踪 open 全入清单过期退款。open 用 computeChannel.timeout、pendingAck 用 expireForceOpen。退款先估手续费再提交（paymentInfo 估算，100x 时约 1.4）：估算超过余额就跳过、且不记尝试次数，心跳每轮重查，倍率降到付得起立刻提交；只有真提交过才节流 6 小时，估算失败按付不起处理。不要定时盲试——余额死锁时退款是唯一自救出口，盲试失败又锁 6 小时，会错过只有几小时的低倍率窗口。
 RPC 饱和（Too many connections）：余额 CLI 重试，失败走 flopscan 兜底（校验地址+liveBalance），都读不到跳过花费、不盲花。
 
 
