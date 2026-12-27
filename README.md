@@ -1,3 +1,4 @@
+【导读】新人从零开始：把这份 prompt 丢给你的 agent 冷启动搭起来。已有脚本的老玩家更新借鉴：不用重读全篇，直接看代码仓库 https://github.com/Mooozii/flop-agent-code 的最新 commit 和 flop.config.json 对照改。
 
 【任务】
 我想参加 FLOP Network Testnet 空投，你做我的执行 agent，长期无人值守跑，我只有下班能看。
