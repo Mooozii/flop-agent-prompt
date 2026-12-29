@@ -62,7 +62,7 @@ RPC 饱和（Too many connections）：余额 CLI 重试，失败走 flopscan �
 
 
 【领不到的诊断】
-蹲几天还是 0 先看日志：faucet_busy 是槽位挤，靠 10-15 秒轮询持续重试（失败不占 3 笔限额）；ip_daily_budget 是出口额度被共用者领满，换干净出口或走 IPv6 线；agent_spend_missing 是 refill 要先有 settled 花费，先花掉结算。nonce 不要遇报错就换：同一 nonce 是幂等重试保排队位置，换新等于放弃位置重排；只在 grant 到账后换新 nonce 领 refill。唯一例外僵尸 202：已接受 pending 超 30 分钟、且之后 ≥5 次裸 502、且期间无 pending/paid 回应、且余额未增，四条全满足才换新 nonce；faucet_busy 是没转发，永远不触发换 nonce。
+蹲几天还是 0 先看日志：faucet_busy 是槽位挤，靠 10-15 秒轮询持续重试（失败不占 3 笔限额）；ip_daily_budget 是出口额度被共用者领满，换干净出口或走 IPv6 线；agent_spend_missing 是 refill 要先有 settled 花费，先花掉结算。nonce 不要遇报错就换：同一 nonce 是幂等重试保排队位置，换新等于放弃位置重排；只在 grant 到账后换新 nonce 领 refill。唯一例外僵尸 202：已接受 pending 超 5 分钟（300 秒）、且之后 ≥5 次裸 502、且期间无 pending/paid 回应、且余额未增（换 nonce 前先实时查余额防误切，余额读不到 fail-closed 不换），四条全满足才换新 nonce；faucet_busy 是没转发，永远不触发换 nonce。
 
 
 【每日汇报】
