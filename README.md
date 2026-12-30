@@ -75,3 +75,5 @@ RPC 饱和（Too many connections）：余额 CLI 重试，失败走 flopscan �
 
 Batch B v2 提产（同成本目标单笔 17M-22M G_n）：15 轮封顶（Turn0 热身 + Turn1 长文 + Turns2-14 追问，严禁 >15 避 Turn16+ 抽检）；语料拼到 ≥112k 字符上限 120k（约 28-31k tokens，estTokens 按字符/3.5，滑窗上限 maxModelLen-2500，上下文长度读 serving_profile.max_model_len 兜底；缩窗只缩 corpusBody 后重建 messages，绝不切拼好的 content 尾巴保提问与 /no_think）；MinerTurnRejectedError（400/413 推理前拒单、通道未 retire）corpus 0.70x 原地同轮重试最多 3 次换新 requestId，仍拒且已完成 ≥1 轮干净 break 合作结算；慢轮比例缩窗（>150s 按 100/secs 比例夹 0.45-0.80 缩，>200s 且已 ≥2 轮直接 break 止盈，第二次慢轮 break）；turnTimeoutSeconds 300；矿工池扩 flopmesh endpoint-ads 与 hayes all/miner-endpoints 多 schema 行解析，硬门与探活纪律不变。
 
+裸开解锁兜底（mailbox indexer 502/503 Reader capacity exhausted 全网障碍时）：offer 发现 502/503 按零费分类（不冷却矿工、不计失败烧费、不消耗破例，退回尝试计数与费估）；单轮池同步扩 flopmesh endpoint-ads 与 hayes miners?all=1 多 schema 行。余额约 2.0-14.99（含 3/5）的新人解锁走 2 轮 bare open：escrowCap=min(1.0, 余额-mult×0.010-tip-0.27)，低于 0.55 零花费跳过；已知 minEscrow≤cap 时 escrow=max(0.55, min(cap, minEscrow+0.02))，否则 min(1.0,cap)（0.55×0.85=0.4675 跨 0.425 refill 门）；窗口 600-1200s、turnTimeout 180、状态隔离不碰多轮 streak；offer 池空/indexer 挂/全撞 no live signed offer 时自动兜底，settled 才消耗破例，零花费结果不记烧费不冷却。
+
